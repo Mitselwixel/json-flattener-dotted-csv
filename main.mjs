@@ -21,29 +21,37 @@ function field(text) {
 const seen = Object.create(null);
 const columns = [];
 
-// Flatten one object into `pairs` as [columnName, renderedCell, ...],
-// registering every column name the first time it appears anywhere.
+// Flatten one object into `pairs` as [columnId, renderedCell, ...],
+// where columnId is the column's registration index in `columns`.
+// Registering every column name the first time it appears anywhere,
+// and carrying the small integer id instead of the name, lets the
+// row layout below place each cell through an integer remap array
+// rather than a string-keyed hash lookup per cell.
 function flatten(obj, prefix, pairs) {
   for (const key in obj) {
     const value = obj[key];
     const name = prefix === '' ? key : prefix + '.' + key;
     if (value !== null && typeof value === 'object') {
       if (Array.isArray(value)) {
-        if (seen[name] === undefined) {
-          seen[name] = 1;
+        let id = seen[name];
+        if (id === undefined) {
+          id = columns.length;
+          seen[name] = id;
           columns.push(name);
         }
-        pairs.push(name, field(JSON.stringify(value)));
+        pairs.push(id, field(JSON.stringify(value)));
       } else {
         flatten(value, name, pairs);
       }
     } else {
-      if (seen[name] === undefined) {
-        seen[name] = 1;
+      let id = seen[name];
+      if (id === undefined) {
+        id = columns.length;
+        seen[name] = id;
         columns.push(name);
       }
       pairs.push(
-        name,
+        id,
         value === null
           ? ''
           : typeof value === 'string'
@@ -54,8 +62,12 @@ function flatten(obj, prefix, pairs) {
   }
 }
 
-const inputName = readdirSync('/input')[0];
-const rows = JSON.parse(readFileSync('/input/' + inputName, 'utf8'));
+// The grader mounts /input and /output; grade-local's process driver
+// hands the same directories over as environment variables instead.
+const inputDir = process.env.MAKEFUN_INPUT_DIR || '/input';
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR || '/output';
+const inputName = readdirSync(inputDir)[0];
+const rows = JSON.parse(readFileSync(inputDir + '/' + inputName, 'utf8'));
 
 const flatRows = new Array(rows.length);
 let totalCells = 0;
@@ -66,15 +78,21 @@ for (let i = 0; i < rows.length; i++) {
   totalCells += pairs.length / 2;
 }
 
-columns.sort();
-
+// Sort a copy so `columns` stays in registration order; remap[id]
+// is then the sorted position of the column registered as `id`,
+// resolved with one hash lookup per column instead of per cell.
+const sortedColumns = columns.slice().sort();
 const indexOfColumn = Object.create(null);
+for (let i = 0; i < sortedColumns.length; i++) {
+  indexOfColumn[sortedColumns[i]] = i;
+  sortedColumns[i] = field(sortedColumns[i]);
+}
+const remap = new Array(columns.length);
 for (let i = 0; i < columns.length; i++) {
-  indexOfColumn[columns[i]] = i;
-  columns[i] = field(columns[i]);
+  remap[i] = indexOfColumn[columns[i]];
 }
 
-const header = columns.join(',') + '\n';
+const header = sortedColumns.join(',') + '\n';
 let output;
 
 // Two ways to lay out a row. Normally one reusable cell array is
@@ -90,7 +108,7 @@ if (rows.length > 0 && columns.length > 64 * (totalCells / rows.length)) {
     const pairs = flatRows[i];
     const placed = new Array(pairs.length / 2);
     for (let j = 0, k = 0; j < pairs.length; j += 2, k++) {
-      placed[k] = [indexOfColumn[pairs[j]], pairs[j + 1]];
+      placed[k] = [remap[pairs[j]], pairs[j + 1]];
     }
     placed.sort((a, b) => a[0] - b[0]);
     let line = '';
@@ -109,11 +127,11 @@ if (rows.length > 0 && columns.length > 64 * (totalCells / rows.length)) {
     cells.fill('');
     const pairs = flatRows[i];
     for (let j = 0; j < pairs.length; j += 2) {
-      cells[indexOfColumn[pairs[j]]] = pairs[j + 1];
+      cells[remap[pairs[j]]] = pairs[j + 1];
     }
     parts[i + 1] = cells.join(',') + '\n';
   }
   output = parts.join('');
 }
 
-writeFileSync('/output/' + inputName.replace(/\.in$/, '.out'), output);
+writeFileSync(outputDir + '/' + inputName.replace(/\.in$/, '.out'), output);
